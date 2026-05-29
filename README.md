@@ -50,6 +50,9 @@ Just double-click `MazeSolver.exe`. No install needed.
 cmake -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release .
 cmake --build .
 ```
+## Screenshots
+
+<img width="1187" height="749" alt="Screenshot 2026-05-29 030540" src="https://github.com/user-attachments/assets/ed8e8d70-d6ba-4f34-b254-73486a17779a" />
 
 ## Algorithm Details
 
