@@ -1,3 +1,9 @@
+<div align="center">
+<img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white"/>
+<img src="https://img.shields.io/badge/Platform-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white"/>
+<img src="https://img.shields.io/badge/API-Win32%20GDI-lightgrey?style=for-the-badge&logo=microsoft&logoColor=white"/>
+<img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge"/>
+
 # Maze Solver — Windows (Pure Win32, No Dependencies)
 
 A graphical maze solver built with C++17 and the native Win32 GDI API.
@@ -58,3 +64,6 @@ Guarantees the **shortest path**.
 ### DFS
 Depth-first search. Explores deep using a stack.
 Finds *a* valid path, usually longer than BFS.
+
+## Author
+Sabeeh Ahsan
