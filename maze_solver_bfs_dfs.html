@@ -1,0 +1,227 @@
+
+<style>
+  .maze-root { background: #1a1a1a; min-height: 500px; display: flex; flex-direction: column; font-family: monospace; padding: 0; }
+  .maze-body { display: flex; gap: 0; flex: 1; }
+  .maze-canvas-wrap { background: #111; padding: 12px; }
+  canvas#mazeCanvas { display: block; cursor: default; }
+  .maze-sidebar { background: #222; width: 240px; min-width: 200px; padding: 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .btn-bfs { background: #2196f3; color: #fff; border: none; padding: 14px; font-size: 16px; font-weight: 700; font-family: monospace; cursor: pointer; border-radius: 4px; text-align: left; }
+  .btn-dfs { background: #7c3aed; color: #fff; border: none; padding: 14px; font-size: 16px; font-weight: 700; font-family: monospace; cursor: pointer; border-radius: 4px; text-align: left; }
+  .btn-gen { background: #22a349; color: #fff; border: none; padding: 14px; font-size: 16px; font-weight: 700; font-family: monospace; cursor: pointer; border-radius: 4px; text-align: left; }
+  .btn-quit { background: #c0392b; color: #fff; border: none; padding: 14px; font-size: 16px; font-weight: 700; font-family: monospace; cursor: pointer; border-radius: 4px; text-align: left; }
+  .btn-bfs:hover { background: #1976d2; } .btn-dfs:hover { background: #6d28d9; }
+  .btn-gen:hover { background: #1a8a3d; } .btn-quit:hover { background: #a93226; }
+  .maze-stats { margin-top: 16px; color: #e0e0e0; font-size: 14px; line-height: 2; font-family: monospace; }
+  .maze-footer { background: #111; color: #bbb; font-size: 13px; font-family: monospace; padding: 8px 12px; border-top: 1px solid #333; }
+</style>
+<div class="maze-root">
+  <h2 class="sr-only">Interactive maze solver with BFS and DFS algorithms</h2>
+  <div class="maze-body">
+    <div class="maze-canvas-wrap">
+      <canvas id="mazeCanvas"></canvas>
+    </div>
+    <div class="maze-sidebar">
+      <button class="btn-bfs" id="btnBFS">B &nbsp; BFS</button>
+      <button class="btn-dfs" id="btnDFS">D &nbsp; DFS</button>
+      <button class="btn-gen" id="btnGen">R &nbsp; Generate</button>
+      <button class="btn-quit" id="btnQuit">Q &nbsp; Quit</button>
+      <div class="maze-stats" id="statsPanel">
+        Rows : 25<br>
+        Cols : 25<br>
+        Algorithm : BFS<br>
+        Path Length : 0
+      </div>
+    </div>
+  </div>
+  <div class="maze-footer">B : BFS &nbsp;&nbsp; D : DFS &nbsp;&nbsp; R : New Maze &nbsp;&nbsp; Q : Quit</div>
+</div>
+<script>
+(function(){
+  const ROWS = 25, COLS = 25;
+  const CELL = 22;
+  const canvas = document.getElementById('mazeCanvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width = COLS * CELL + 2;
+  canvas.height = ROWS * CELL + 2;
+
+  let grid = [], algo = 'BFS', pathLen = 0, animFrame = null;
+
+  function initGrid() {
+    grid = [];
+    for (let r = 0; r < ROWS; r++) {
+      grid[r] = [];
+      for (let c = 0; c < COLS; c++) {
+        grid[r][c] = { wall: true, visited: false, path: false };
+      }
+    }
+  }
+
+  function generateMaze() {
+    initGrid();
+    const stack = [];
+    const start = {r:1, c:1};
+    grid[start.r][start.c].wall = false;
+    stack.push(start);
+    while (stack.length > 0) {
+      const cur = stack[stack.length - 1];
+      const dirs = shuffle([{r:-2,c:0},{r:2,c:0},{r:0,c:-2},{r:0,c:2}]);
+      let moved = false;
+      for (const d of dirs) {
+        const nr = cur.r + d.r, nc = cur.c + d.c;
+        if (nr > 0 && nr < ROWS-1 && nc > 0 && nc < COLS-1 && grid[nr][nc].wall) {
+          grid[nr][nc].wall = false;
+          grid[cur.r + d.r/2][cur.c + d.c/2].wall = false;
+          stack.push({r:nr,c:nc});
+          moved = true;
+          break;
+        }
+      }
+      if (!moved) stack.pop();
+    }
+    pathLen = 0;
+    updateStats();
+    drawMaze();
+  }
+
+  function shuffle(arr) {
+    for (let i = arr.length-1; i > 0; i--) {
+      const j = Math.floor(Math.random()*(i+1));
+      [arr[i],arr[j]] = [arr[j],arr[i]];
+    }
+    return arr;
+  }
+
+  function clearVisited() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        { grid[r][c].visited = false; grid[r][c].path = false; }
+  }
+
+  function drawMaze() {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = grid[r][c];
+        let color;
+        if (r === 1 && c === 1) color = '#4caf50';
+        else if (r === ROWS-2 && c === COLS-2) color = '#f44336';
+        else if (cell.path) color = '#ffeb3b';
+        else if (cell.visited) color = '#37474f';
+        else if (cell.wall) color = '#000';
+        else color = '#ccc';
+        ctx.fillStyle = color;
+        ctx.fillRect(c * CELL + 1, r * CELL + 1, CELL - 1, CELL - 1);
+      }
+    }
+  }
+
+  function updateStats() {
+    document.getElementById('statsPanel').innerHTML =
+      `Rows : ${ROWS}<br>Cols : ${COLS}<br>Algorithm : ${algo}<br>Path Length : ${pathLen}`;
+  }
+
+  function bfs() {
+    clearVisited();
+    const start = {r:1,c:1};
+    const end = {r:ROWS-2,c:COLS-2};
+    const queue = [{r:start.r,c:start.c,path:[]}];
+    grid[start.r][start.c].visited = true;
+    const frames = [];
+    const visited_order = [];
+    const prev = Array.from({length:ROWS},()=>Array(COLS).fill(null));
+    let found = false, finalPath = [];
+
+    const bfsQ = [[start.r, start.c]];
+    const seen = Array.from({length:ROWS},()=>Array(COLS).fill(false));
+    seen[start.r][start.c] = true;
+    while (bfsQ.length && !found) {
+      const [r,c] = bfsQ.shift();
+      visited_order.push({r,c});
+      if (r===end.r && c===end.c) { found = true; break; }
+      for (const [dr,dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+        const nr=r+dr,nc=c+dc;
+        if (nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&!seen[nr][nc]&&!grid[nr][nc].wall) {
+          seen[nr][nc]=true; prev[nr][nc]=[r,c]; bfsQ.push([nr,nc]);
+        }
+      }
+    }
+    if (found) {
+      let [r,c]=[end.r,end.c];
+      while(r!==start.r||c!==start.c){finalPath.unshift({r,c});[r,c]=prev[r][c];}
+      finalPath.unshift(start);
+    }
+    animate(visited_order, finalPath, found);
+  }
+
+  function dfs() {
+    clearVisited();
+    const start = {r:1,c:1};
+    const end = {r:ROWS-2,c:COLS-2};
+    const seen = Array.from({length:ROWS},()=>Array(COLS).fill(false));
+    const prev = Array.from({length:ROWS},()=>Array(COLS).fill(null));
+    const visited_order = [];
+    const stack = [[start.r,start.c]];
+    let found = false;
+    seen[start.r][start.c]=true;
+    while(stack.length&&!found){
+      const [r,c]=stack.pop();
+      visited_order.push({r,c});
+      if(r===end.r&&c===end.c){found=true;break;}
+      for(const[dr,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
+        const nr=r+dr,nc=c+dc;
+        if(nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&!seen[nr][nc]&&!grid[nr][nc].wall){
+          seen[nr][nc]=true;prev[nr][nc]=[r,c];stack.push([nr,nc]);
+        }
+      }
+    }
+    let finalPath=[];
+    if(found){
+      let[r,c]=[end.r,end.c];
+      while(r!==start.r||c!==start.c){finalPath.unshift({r,c});[r,c]=prev[r][c];}
+      finalPath.unshift(start);
+    }
+    animate(visited_order, finalPath, found);
+  }
+
+  function animate(visitedOrder, finalPath, found) {
+    if (animFrame) cancelAnimationFrame(animFrame);
+    clearVisited();
+    let i = 0;
+    const step = 4;
+    function frame() {
+      for (let s=0;s<step&&i<visitedOrder.length;s++,i++) {
+        const {r,c}=visitedOrder[i];
+        grid[r][c].visited=true;
+      }
+      drawMaze();
+      if (i < visitedOrder.length) {
+        animFrame = requestAnimationFrame(frame);
+      } else {
+        for (const {r,c} of finalPath) grid[r][c].path=true;
+        pathLen = finalPath.length;
+        updateStats();
+        drawMaze();
+      }
+    }
+    animFrame = requestAnimationFrame(frame);
+  }
+
+  document.getElementById('btnBFS').addEventListener('click',()=>{algo='BFS';updateStats();bfs();});
+  document.getElementById('btnDFS').addEventListener('click',()=>{algo='DFS';updateStats();dfs();});
+  document.getElementById('btnGen').addEventListener('click',()=>{if(animFrame)cancelAnimationFrame(animFrame);generateMaze();});
+  document.getElementById('btnQuit').addEventListener('click',()=>{
+    if(animFrame)cancelAnimationFrame(animFrame);
+    clearVisited();pathLen=0;updateStats();drawMaze();
+  });
+
+  document.addEventListener('keydown',(e)=>{
+    if(e.key==='b'||e.key==='B'){algo='BFS';updateStats();bfs();}
+    else if(e.key==='d'||e.key==='D'){algo='DFS';updateStats();dfs();}
+    else if(e.key==='r'||e.key==='R'){if(animFrame)cancelAnimationFrame(animFrame);generateMaze();}
+    else if(e.key==='q'||e.key==='Q'){if(animFrame)cancelAnimationFrame(animFrame);clearVisited();pathLen=0;updateStats();drawMaze();}
+  });
+
+  generateMaze();
+})();
+</script>
