@@ -157,8 +157,7 @@ No build step or server is required:
 
 ## Screenshots
 
-### Desktop (Win32 GDI)
-<img width="1187" height="749" alt="MazeSolver Desktop Screenshot" src="https://github.com/user-attachments/assets/ed8e8d70-d6ba-4f34-b254-73486a17779a" />
+![Maze Solver Web Visualizer](assets/screenshot.jpg)
 
 ---
 
