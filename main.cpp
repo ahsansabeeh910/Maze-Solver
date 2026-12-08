@@ -1,331 +1,501 @@
 #define WIN32_LEAN_AND_MEAN
 #define UNICODE
 #include <windows.h>
-#include <vector>
-#include <queue>
-#include <stack>
-#include <string>
 #include <algorithm>
-#include <random>
+#include <array>
 #include <chrono>
+#include <cstdio>
+#include <random>
+#include <string>
+#include <vector>
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-static const int ROWS   = 25;
-static const int COLS   = 25;
-static const int CELL   = 22;
-static const int MAZE_X = 20;
-static const int MAZE_Y = 20;
-static const int SIDE_X = MAZE_X + COLS * CELL + 20;
-static const int WIN_W  = SIDE_X + 210 + 16;
-static const int WIN_H  = ROWS * CELL + MAZE_Y * 2 + 36;
+#include "maze_core.hpp"
 
-static const int BTN_W  = 190;
-static const int BTN_H  = 44;
-static const int BTN_GAP= 12;
-static const int BTN_X  = SIDE_X + 8;
-static int BTN_Y[4];
+using maze_core::AlgoType;
+using maze_core::Cell;
+using maze_core::Pos;
+using maze_core::SearchMetrics;
+using maze_core::SearchOutput;
 
-#define C_BG       RGB(26, 26, 26)
-#define C_SIDEBAR  RGB(40, 40, 40)
-#define C_WALL     RGB(0,  0,  0)
-#define C_PASSAGE  RGB(204,204,204)
-#define C_VISITED  RGB(55, 71, 79)
-#define C_PATH     RGB(255,235,59)
-#define C_START    RGB(76, 175,80)
-#define C_END      RGB(244,67, 54)
-#define C_BFS_BTN  RGB(33, 150,243)
-#define C_DFS_BTN  RGB(124,58, 237)
-#define C_GEN_BTN  RGB(34, 163,73)
-#define C_QUIT_BTN RGB(192,57, 43)
-#define C_WHITE    RGB(255,255,255)
-#define C_STATS    RGB(210,210,210)
-#define C_FOOT_BG  RGB(17, 17, 17)
-#define C_FOOTER   RGB(170,170,170)
-
-struct Cell { bool wall=true, visited=false, path=false; };
-
-static std::vector<std::vector<Cell>> grid;
-static std::string algo   = "BFS";
-static int  pathLen       = 0;
-static bool solving       = false;
-static std::vector<std::pair<int,int>> visitOrder;
-static std::vector<std::pair<int,int>> finalPath;
-static size_t animIdx     = 0;
-static bool   showPath    = false;
-static std::mt19937 rng((unsigned)std::chrono::steady_clock::now().time_since_epoch().count());
-
-static HWND  g_hwnd    = nullptr;
-static HFONT g_fontBtn = nullptr;
-static HFONT g_fontSm  = nullptr;
+// ─── Layout & Theme Constants ─────────────────────────────────────────────────
+static const int kGridPresets[] = {15, 25, 35, 45};
+static const int kSpeedPresets[] = {1, 2, 5, 10, 25, 60};
+static const int kSidebarW = 236;
+static const int kMargin = 16;
+static const int kFooterH = 30;
+static const int kBtnH = 32;
+static const int kBtnGap = 7;
 
 #define TIMER_ANIM 1
-#define ANIM_SPEED 5
-#define TICK_MS    16
+#define TICK_MS 16
 
-// ─── Maze + solvers ──────────────────────────────────────────────────────────
-static void generateMaze() {
-    solving = false;
-    if (g_hwnd) KillTimer(g_hwnd, TIMER_ANIM);
-    visitOrder.clear(); finalPath.clear();
-    animIdx=0; showPath=false; pathLen=0;
-    grid.assign(ROWS, std::vector<Cell>(COLS));
-    std::stack<std::pair<int,int>> stk;
-    grid[1][1].wall = false;
-    stk.push({1,1});
-    while (!stk.empty()) {
-        auto [r,c] = stk.top();
-        std::vector<std::pair<int,int>> nb;
-        for (auto [dr,dc] : std::vector<std::pair<int,int>>{{-2,0},{2,0},{0,-2},{0,2}}) {
-            int nr=r+dr, nc=c+dc;
-            if (nr>0&&nr<ROWS-1&&nc>0&&nc<COLS-1&&grid[nr][nc].wall)
-                nb.push_back({nr,nc});
-        }
-        if (nb.empty()) { stk.pop(); continue; }
-        std::shuffle(nb.begin(),nb.end(),rng);
-        auto [nr,nc]=nb[0];
-        grid[nr][nc].wall=false;
-        grid[r+(nr-r)/2][c+(nc-c)/2].wall=false;
-        stk.push({nr,nc});
+struct Theme {
+    HBRUSH bg = nullptr;
+    HBRUSH sidebar = nullptr;
+    HBRUSH wall = nullptr;
+    HBRUSH passage = nullptr;
+    HBRUSH visited = nullptr;
+    HBRUSH path = nullptr;
+    HBRUSH start = nullptr;
+    HBRUSH end = nullptr;
+    HBRUSH footBg = nullptr;
+    HBRUSH borderDark = nullptr;
+    HBRUSH btnBfs = nullptr;
+    HBRUSH btnDfs = nullptr;
+    HBRUSH btnAstar = nullptr;
+    HBRUSH btnDijkstra = nullptr;
+    HBRUSH btnGen = nullptr;
+    HBRUSH btnCtrl = nullptr;
+    HBRUSH btnQuit = nullptr;
+    HPEN btnBorder = nullptr;
+    HFONT fontBtn = nullptr;
+    HFONT fontSm = nullptr;
+
+    void init() {
+        bg          = CreateSolidBrush(RGB(20, 24, 30));
+        sidebar     = CreateSolidBrush(RGB(28, 34, 43));
+        wall        = CreateSolidBrush(RGB(11, 14, 18));
+        passage     = CreateSolidBrush(RGB(214, 222, 232));
+        visited     = CreateSolidBrush(RGB(63, 81, 102));
+        path        = CreateSolidBrush(RGB(250, 204, 21));
+        start       = CreateSolidBrush(RGB(34, 197, 94));
+        end         = CreateSolidBrush(RGB(244, 63, 94));
+        footBg      = CreateSolidBrush(RGB(13, 17, 23));
+        borderDark  = CreateSolidBrush(RGB(8, 10, 14));
+        btnBfs      = CreateSolidBrush(RGB(2, 132, 199));
+        btnDfs      = CreateSolidBrush(RGB(124, 58, 237));
+        btnAstar    = CreateSolidBrush(RGB(202, 138, 4));
+        btnDijkstra = CreateSolidBrush(RGB(16, 185, 129));
+        btnGen      = CreateSolidBrush(RGB(21, 128, 61));
+        btnCtrl     = CreateSolidBrush(RGB(51, 65, 85));
+        btnQuit     = CreateSolidBrush(RGB(185, 28, 28));
+        btnBorder   = CreatePen(PS_SOLID, 1, RGB(71, 85, 105));
+
+        fontBtn = CreateFontW(15, 0, 0, 0, FW_BOLD, 0, 0, 0,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        fontSm = CreateFontW(13, 0, 0, 0, FW_NORMAL, 0, 0, 0,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
     }
+
+    void destroy() {
+        HBRUSH brushes[] = {
+            bg, sidebar, wall, passage, visited, path, start, end, footBg, borderDark,
+            btnBfs, btnDfs, btnAstar, btnDijkstra, btnGen, btnCtrl, btnQuit
+        };
+        for (HBRUSH b : brushes) {
+            if (b) DeleteObject(b);
+        }
+        if (btnBorder) DeleteObject(btnBorder);
+        if (fontBtn) DeleteObject(fontBtn);
+        if (fontSm) DeleteObject(fontSm);
+    }
+};
+
+struct ButtonRect {
+    RECT rc;
+    const wchar_t* label;
+    HBRUSH brush;
+    int id;
+};
+
+// ─── Global Application State ─────────────────────────────────────────────────
+static Theme g_theme;
+static HWND g_hwnd = nullptr;
+static int g_clientW = 840;
+static int g_clientH = 630;
+static int g_presetIdx = 1; // 25x25
+static int g_speedIdx = 2;  // 5 cells/tick
+static int g_rows = 25;
+static int g_cols = 25;
+static int g_cellSize = 22;
+static int g_mazeX = kMargin;
+static int g_mazeY = kMargin;
+
+static std::vector<std::vector<Cell>> g_grid;
+static Pos g_start{1, 1};
+static Pos g_end{23, 23};
+static AlgoType g_algo = AlgoType::BFS;
+static std::string g_statusText = "Idle";
+static SearchOutput g_searchOut;
+static size_t g_animIdx = 0;
+static bool g_solving = false;
+static bool g_paused = false;
+static bool g_showPath = false;
+static std::vector<ButtonRect> g_buttons;
+static std::mt19937 g_rng(static_cast<unsigned>(
+    std::chrono::steady_clock::now().time_since_epoch().count()));
+
+// ─── Layout & Helpers ─────────────────────────────────────────────────────────
+static void updateLayout() {
+    int availW = std::max(200, g_clientW - kSidebarW - kMargin * 3);
+    int availH = std::max(200, g_clientH - kFooterH - kMargin * 2);
+    g_cellSize = std::max(6, std::min(availW / g_cols, availH / g_rows));
+
+    int mazeW = g_cols * g_cellSize;
+    int mazeH = g_rows * g_cellSize;
+    g_mazeX = kMargin + std::max(0, (availW - mazeW) / 2);
+    g_mazeY = kMargin + std::max(0, (availH - mazeH) / 2);
+
+    int sideX = g_clientW - kSidebarW;
+    int bx = sideX + 14;
+    int bw = kSidebarW - 28;
+    int by = kMargin;
+
+    g_buttons.clear();
+    auto addBtn = [&](int id, const wchar_t* lbl, HBRUSH br) {
+        g_buttons.push_back({{bx, by, bx + bw, by + kBtnH}, lbl, br, id});
+        by += kBtnH + kBtnGap;
+    };
+    auto addPair = [&](int id1, const wchar_t* l1, HBRUSH b1, int id2, const wchar_t* l2, HBRUSH b2) {
+        int hw = (bw - 6) / 2;
+        g_buttons.push_back({{bx, by, bx + hw, by + kBtnH}, l1, b1, id1});
+        g_buttons.push_back({{bx + hw + 6, by, bx + bw, by + kBtnH}, l2, b2, id2});
+        by += kBtnH + kBtnGap;
+    };
+
+    addPair(1, L"B  BFS", g_theme.btnBfs, 2, L"D  DFS", g_theme.btnDfs);
+    addPair(3, L"A  A*", g_theme.btnAstar, 4, L"I  Dijkstra", g_theme.btnDijkstra);
+    addBtn(5, L"R  Generate Maze", g_theme.btnGen);
+    addPair(6, L"Space  Pause", g_theme.btnCtrl, 7, L"C  Clear", g_theme.btnCtrl);
+    addPair(8, L"G  Size", g_theme.btnCtrl, 9, L"+/-  Speed", g_theme.btnCtrl);
+    addBtn(10, L"Q  Quit", g_theme.btnQuit);
+}
+
+static void stopTimer() {
+    if (g_hwnd) KillTimer(g_hwnd, TIMER_ANIM);
 }
 
 static void clearSearch() {
-    KillTimer(g_hwnd, TIMER_ANIM);
-    for (auto& row:grid) for (auto& cell:row){cell.visited=false;cell.path=false;}
-    visitOrder.clear(); finalPath.clear();
-    animIdx=0; showPath=false; pathLen=0; solving=false;
+    stopTimer();
+    maze_core::clearSearchMarks(g_grid);
+    g_searchOut = SearchOutput{};
+    g_animIdx = 0;
+    g_solving = false;
+    g_paused = false;
+    g_showPath = false;
+    g_statusText = "Idle";
 }
 
-static std::vector<std::pair<int,int>> reconstruct(
-    const std::vector<std::vector<std::pair<int,int>>>& prev, int er, int ec)
-{
-    std::vector<std::pair<int,int>> p;
-    int r=er,c=ec;
-    while (r!=-1){p.push_back({r,c});auto[pr,pc]=prev[r][c];r=pr;c=pc;}
-    std::reverse(p.begin(),p.end());
-    return p;
+static void generateMaze() {
+    clearSearch();
+    g_rows = kGridPresets[g_presetIdx];
+    g_cols = kGridPresets[g_presetIdx];
+    g_start = maze_core::defaultStart();
+    g_end = maze_core::defaultEnd(g_rows, g_cols);
+    g_grid = maze_core::generateRecursiveBacktracker(g_rows, g_cols, g_rng);
+    updateLayout();
 }
 
-static void startBFS() {
-    clearSearch(); algo="BFS"; solving=true;
-    int sr=1,sc=1,er=ROWS-2,ec=COLS-2;
-    std::vector<std::vector<bool>> seen(ROWS,std::vector<bool>(COLS,false));
-    std::vector<std::vector<std::pair<int,int>>> prev(ROWS,
-        std::vector<std::pair<int,int>>(COLS,{-1,-1}));
-    std::queue<std::pair<int,int>> q;
-    q.push({sr,sc}); seen[sr][sc]=true; bool found=false;
-    while (!q.empty()){
-        auto [r,c]=q.front(); q.pop();
-        visitOrder.push_back({r,c});
-        if (r==er&&c==ec){found=true;break;}
-        for (auto [dr,dc]:std::vector<std::pair<int,int>>{{-1,0},{1,0},{0,-1},{0,1}}){
-            int nr=r+dr,nc=c+dc;
-            if (nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&!seen[nr][nc]&&!grid[nr][nc].wall)
-                {seen[nr][nc]=true;prev[nr][nc]={r,c};q.push({nr,nc});}
+static void startSolver(AlgoType algo) {
+    clearSearch();
+    g_algo = algo;
+    g_searchOut = maze_core::runSearch(g_grid, g_start, g_end, algo);
+    g_solving = true;
+    g_paused = false;
+    g_statusText = "Running";
+    SetTimer(g_hwnd, TIMER_ANIM, TICK_MS, nullptr);
+}
+
+static void togglePause() {
+    if (!g_solving) return;
+    g_paused = !g_paused;
+    if (g_paused) {
+        stopTimer();
+        g_statusText = "Paused";
+    } else {
+        g_statusText = "Running";
+        SetTimer(g_hwnd, TIMER_ANIM, TICK_MS, nullptr);
+    }
+}
+
+static void cycleGridSize() {
+    g_presetIdx = (g_presetIdx + 1) % 4;
+    generateMaze();
+}
+
+static void cycleSpeed(int delta) {
+    int count = static_cast<int>(sizeof(kSpeedPresets) / sizeof(kSpeedPresets[0]));
+    g_speedIdx = std::max(0, std::min(count - 1, g_speedIdx + delta));
+}
+
+// ─── Painting ─────────────────────────────────────────────────────────────────
+static void drawBtn(HDC hdc, const ButtonRect& btn) {
+    FillRect(hdc, &btn.rc, btn.brush);
+    HPEN op = static_cast<HPEN>(SelectObject(hdc, g_theme.btnBorder));
+    HBRUSH ob = static_cast<HBRUSH>(SelectObject(hdc, GetStockObject(NULL_BRUSH)));
+    Rectangle(hdc, btn.rc.left, btn.rc.top, btn.rc.right, btn.rc.bottom);
+    SelectObject(hdc, op);
+    SelectObject(hdc, ob);
+
+    HFONT oldF = static_cast<HFONT>(SelectObject(hdc, g_theme.fontBtn));
+    SetTextColor(hdc, RGB(255, 255, 255));
+    SetBkMode(hdc, TRANSPARENT);
+    RECT textRc = btn.rc;
+    const wchar_t* lbl = btn.label;
+    if (btn.id == 6 && g_paused) lbl = L"Space  Resume";
+    DrawTextW(hdc, lbl, -1, &textRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, oldF);
+}
+
+static void drawTextLine(HDC hdc, int x, int y, const wchar_t* txt, COLORREF col, HFONT font) {
+    HFONT old = static_cast<HFONT>(SelectObject(hdc, font));
+    SetTextColor(hdc, col);
+    SetBkMode(hdc, TRANSPARENT);
+    TextOutW(hdc, x, y, txt, static_cast<int>(wcslen(txt)));
+    SelectObject(hdc, old);
+}
+
+static void paintAll(HDC hdc) {
+    RECT fullRc{0, 0, g_clientW, g_clientH};
+    FillRect(hdc, &fullRc, g_theme.bg);
+
+    int sideX = g_clientW - kSidebarW;
+    RECT sideRc{sideX, 0, g_clientW, g_clientH - kFooterH};
+    FillRect(hdc, &sideRc, g_theme.sidebar);
+
+    RECT borderRc{
+        g_mazeX - 2,
+        g_mazeY - 2,
+        g_mazeX + g_cols * g_cellSize + 2,
+        g_mazeY + g_rows * g_cellSize + 2
+    };
+    FillRect(hdc, &borderRc, g_theme.borderDark);
+
+    int gap = g_cellSize > 8 ? 1 : 0;
+    for (int r = 0; r < g_rows; ++r) {
+        for (int c = 0; c < g_cols; ++c) {
+            int x = g_mazeX + c * g_cellSize;
+            int y = g_mazeY + r * g_cellSize;
+            RECT cellRc{x, y, x + g_cellSize - gap, y + g_cellSize - gap};
+
+            HBRUSH br = g_theme.passage;
+            if (r == g_start.r && c == g_start.c)       br = g_theme.start;
+            else if (r == g_end.r && c == g_end.c)      br = g_theme.end;
+            else if (g_grid[r][c].path)                 br = g_theme.path;
+            else if (g_grid[r][c].visited)              br = g_theme.visited;
+            else if (g_grid[r][c].wall)                 br = g_theme.wall;
+
+            FillRect(hdc, &cellRc, br);
         }
     }
-    if (found) finalPath=reconstruct(prev,er,ec);
-    SetTimer(g_hwnd,TIMER_ANIM,TICK_MS,nullptr);
-}
 
-static void startDFS() {
-    clearSearch(); algo="DFS"; solving=true;
-    int sr=1,sc=1,er=ROWS-2,ec=COLS-2;
-    std::vector<std::vector<bool>> seen(ROWS,std::vector<bool>(COLS,false));
-    std::vector<std::vector<std::pair<int,int>>> prev(ROWS,
-        std::vector<std::pair<int,int>>(COLS,{-1,-1}));
-    std::stack<std::pair<int,int>> stk;
-    stk.push({sr,sc}); seen[sr][sc]=true; bool found=false;
-    while (!stk.empty()){
-        auto [r,c]=stk.top(); stk.pop();
-        visitOrder.push_back({r,c});
-        if (r==er&&c==ec){found=true;break;}
-        for (auto [dr,dc]:std::vector<std::pair<int,int>>{{-1,0},{1,0},{0,-1},{0,1}}){
-            int nr=r+dr,nc=c+dc;
-            if (nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&!seen[nr][nc]&&!grid[nr][nc].wall)
-                {seen[nr][nc]=true;prev[nr][nc]={r,c};stk.push({nr,nc});}
-        }
-    }
-    if (found) finalPath=reconstruct(prev,er,ec);
-    SetTimer(g_hwnd,TIMER_ANIM,TICK_MS,nullptr);
-}
-
-// ─── Drawing ─────────────────────────────────────────────────────────────────
-static void fillRect(HDC hdc,int x,int y,int w,int h,COLORREF col){
-    HBRUSH br=CreateSolidBrush(col);
-    RECT rc={x,y,x+w,y+h};
-    FillRect(hdc,&rc,br);
-    DeleteObject(br);
-}
-
-static void drawBtn(HDC hdc,int x,int y,int w,int h,COLORREF bg,const wchar_t* lbl){
-    fillRect(hdc,x,y,w,h,bg);
-    HPEN pen=CreatePen(PS_SOLID,1,RGB(80,80,80));
-    HPEN op=(HPEN)SelectObject(hdc,pen);
-    HBRUSH nb=(HBRUSH)GetStockObject(NULL_BRUSH);
-    HBRUSH ob=(HBRUSH)SelectObject(hdc,nb);
-    Rectangle(hdc,x,y,x+w,y+h);
-    SelectObject(hdc,op); SelectObject(hdc,ob); DeleteObject(pen);
-    HFONT old=(HFONT)SelectObject(hdc,g_fontBtn);
-    SetTextColor(hdc,C_WHITE); SetBkMode(hdc,TRANSPARENT);
-    RECT rc={x,y,x+w,y+h};
-    DrawTextW(hdc,lbl,-1,&rc,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-    SelectObject(hdc,old);
-}
-
-static void drawTxt(HDC hdc,int x,int y,const wchar_t* t,COLORREF col,HFONT f){
-    HFONT old=(HFONT)SelectObject(hdc,f);
-    SetTextColor(hdc,col); SetBkMode(hdc,TRANSPARENT);
-    TextOutW(hdc,x,y,t,(int)wcslen(t));
-    SelectObject(hdc,old);
-}
-
-static void paintAll(HDC hdc){
-    fillRect(hdc,0,0,WIN_W,WIN_H,C_BG);
-    fillRect(hdc,SIDE_X-8,0,WIN_W-(SIDE_X-8),WIN_H,C_SIDEBAR);
-
-    // Maze border
-    fillRect(hdc,MAZE_X-2,MAZE_Y-2,COLS*CELL+4,ROWS*CELL+4,RGB(10,10,10));
-
-    // Cells
-    for (int r=0;r<ROWS;r++) for (int c=0;c<COLS;c++){
-        int x=MAZE_X+c*CELL, y=MAZE_Y+r*CELL;
-        COLORREF col;
-        if      (r==1&&c==1)            col=C_START;
-        else if (r==ROWS-2&&c==COLS-2)  col=C_END;
-        else if (grid[r][c].path)       col=C_PATH;
-        else if (grid[r][c].visited)    col=C_VISITED;
-        else if (grid[r][c].wall)       col=C_WALL;
-        else                            col=C_PASSAGE;
-        fillRect(hdc,x,y,CELL-1,CELL-1,col);
+    for (const ButtonRect& btn : g_buttons) {
+        drawBtn(hdc, btn);
     }
 
-    // Buttons
-    drawBtn(hdc,BTN_X,BTN_Y[0],BTN_W,BTN_H,C_BFS_BTN, L"B   BFS");
-    drawBtn(hdc,BTN_X,BTN_Y[1],BTN_W,BTN_H,C_DFS_BTN, L"D   DFS");
-    drawBtn(hdc,BTN_X,BTN_Y[2],BTN_W,BTN_H,C_GEN_BTN, L"R   Generate");
-    drawBtn(hdc,BTN_X,BTN_Y[3],BTN_W,BTN_H,C_QUIT_BTN,L"Q   Quit");
+    int sx = sideX + 14;
+    int sy = g_buttons.empty() ? kMargin : g_buttons.back().rc.bottom + 18;
+    wchar_t buf[96];
+    COLORREF statCol = RGB(218, 224, 234);
 
-    // Stats
-    int sx=BTN_X, sy=BTN_Y[3]+BTN_H+24;
-    wchar_t buf[64];
-    swprintf(buf,64,L"Rows : %d",ROWS);         drawTxt(hdc,sx,sy,      buf,C_STATS,g_fontSm);
-    swprintf(buf,64,L"Cols : %d",COLS);          drawTxt(hdc,sx,sy+22,   buf,C_STATS,g_fontSm);
-    swprintf(buf,64,L"Algorithm : %hs",algo.c_str()); drawTxt(hdc,sx,sy+44,buf,C_STATS,g_fontSm);
-    swprintf(buf,64,L"Path Length : %d",pathLen); drawTxt(hdc,sx,sy+66,  buf,C_STATS,g_fontSm);
+    swprintf(buf, 96, L"Grid       : %d x %d", g_rows, g_cols);
+    drawTextLine(hdc, sx, sy, buf, statCol, g_theme.fontSm);
 
-    // Footer
-    int fy=WIN_H-30;
-    fillRect(hdc,0,fy,WIN_W,30,C_FOOT_BG);
-    drawTxt(hdc,MAZE_X,fy+8,
-        L"B : BFS    D : DFS    R : New Maze    Q : Quit",
-        C_FOOTER,g_fontSm);
+    swprintf(buf, 96, L"Algorithm  : %hs", maze_core::algoName(g_algo));
+    drawTextLine(hdc, sx, sy + 20, buf, statCol, g_theme.fontSm);
+
+    swprintf(buf, 96, L"Status     : %hs", g_statusText.c_str());
+    drawTextLine(hdc, sx, sy + 40, buf, statCol, g_theme.fontSm);
+
+    swprintf(buf, 96, L"Compute    : %.3f ms", g_searchOut.metrics.computeTimeMs);
+    drawTextLine(hdc, sx, sy + 60, buf, statCol, g_theme.fontSm);
+
+    swprintf(buf, 96, L"Explored   : %d", g_searchOut.metrics.nodesExplored);
+    drawTextLine(hdc, sx, sy + 80, buf, statCol, g_theme.fontSm);
+
+    swprintf(buf, 96, L"Max Front  : %d", g_searchOut.metrics.maxFrontier);
+    drawTextLine(hdc, sx, sy + 100, buf, statCol, g_theme.fontSm);
+
+    swprintf(buf, 96, L"Path Steps : %d", g_showPath ? g_searchOut.metrics.pathLength : 0);
+    drawTextLine(hdc, sx, sy + 120, buf, statCol, g_theme.fontSm);
+
+    swprintf(buf, 96, L"Anim Speed : %d cells/tick", kSpeedPresets[g_speedIdx]);
+    drawTextLine(hdc, sx, sy + 140, buf, statCol, g_theme.fontSm);
+
+    int fy = g_clientH - kFooterH;
+    RECT footRc{0, fy, g_clientW, g_clientH};
+    FillRect(hdc, &footRc, g_theme.footBg);
+    drawTextLine(
+        hdc,
+        kMargin,
+        fy + 8,
+        L"B:BFS  D:DFS  A:A*  I:Dijkstra  R:Maze  Space:Pause  G:Size  +/-:Speed  Click:Wall  Q:Quit",
+        RGB(160, 174, 192),
+        g_theme.fontSm);
 }
 
 // ─── Window Proc ─────────────────────────────────────────────────────────────
-LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
-    switch(msg){
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
     case WM_CREATE:
-        g_hwnd=hwnd;
+        g_hwnd = hwnd;
         generateMaze();
         return 0;
 
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+        mmi->ptMinTrackSize.x = 680;
+        mmi->ptMinTrackSize.y = 520;
+        return 0;
+    }
+
+    case WM_SIZE:
+        g_clientW = std::max(1, static_cast<int>(LOWORD(lp)));
+        g_clientH = std::max(1, static_cast<int>(HIWORD(lp)));
+        updateLayout();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+
     case WM_TIMER:
-        if (wp==TIMER_ANIM){
-            if (!solving){KillTimer(hwnd,TIMER_ANIM);break;}
-            for (int s=0;s<ANIM_SPEED&&animIdx<visitOrder.size();s++,animIdx++){
-                auto [r,c]=visitOrder[animIdx]; grid[r][c].visited=true;
+        if (wp == TIMER_ANIM) {
+            if (!g_solving || g_paused) {
+                stopTimer();
+                break;
             }
-            if (animIdx>=visitOrder.size()&&!showPath){
-                showPath=true;
-                for (auto [r,c]:finalPath) grid[r][c].path=true;
-                pathLen=(int)finalPath.size();
-                solving=false; KillTimer(hwnd,TIMER_ANIM);
+            int speed = kSpeedPresets[g_speedIdx];
+            for (int s = 0; s < speed && g_animIdx < g_searchOut.visitOrder.size(); ++s, ++g_animIdx) {
+                Pos p = g_searchOut.visitOrder[g_animIdx];
+                g_grid[p.r][p.c].visited = true;
             }
-            InvalidateRect(hwnd,nullptr,FALSE);
+            if (g_animIdx >= g_searchOut.visitOrder.size() && !g_showPath) {
+                g_showPath = true;
+                for (const Pos& p : g_searchOut.finalPath) {
+                    g_grid[p.r][p.c].path = true;
+                }
+                g_solving = false;
+                g_statusText = g_searchOut.metrics.found ? "Path Found" : "No Path";
+                stopTimer();
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
 
-    case WM_PAINT:{
+    case WM_PAINT: {
         PAINTSTRUCT ps;
-        HDC hdc=BeginPaint(hwnd,&ps);
-        HDC mem=CreateCompatibleDC(hdc);
-        HBITMAP bmp=CreateCompatibleBitmap(hdc,WIN_W,WIN_H);
-        HBITMAP old=(HBITMAP)SelectObject(mem,bmp);
+        HDC hdc = BeginPaint(hwnd, &ps);
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, g_clientW, g_clientH);
+        HBITMAP old = static_cast<HBITMAP>(SelectObject(mem, bmp));
         paintAll(mem);
-        BitBlt(hdc,0,0,WIN_W,WIN_H,mem,0,0,SRCCOPY);
-        SelectObject(mem,old); DeleteObject(bmp); DeleteDC(mem);
-        EndPaint(hwnd,&ps);
+        BitBlt(hdc, 0, 0, g_clientW, g_clientH, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(hwnd, &ps);
         return 0;
     }
 
     case WM_KEYDOWN:
-        switch(wp){
-            case 'B': startBFS(); InvalidateRect(hwnd,nullptr,FALSE); break;
-            case 'D': startDFS(); InvalidateRect(hwnd,nullptr,FALSE); break;
-            case 'R': generateMaze(); InvalidateRect(hwnd,nullptr,FALSE); break;
-            case 'Q': DestroyWindow(hwnd); break;
+        switch (wp) {
+        case 'B': startSolver(AlgoType::BFS); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case 'D': startSolver(AlgoType::DFS); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case 'A': startSolver(AlgoType::ASTAR); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case 'I': startSolver(AlgoType::DIJKSTRA); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case 'R': generateMaze(); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case 'C': clearSearch(); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case 'G': cycleGridSize(); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case VK_SPACE: togglePause(); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case VK_OEM_PLUS:
+        case VK_ADD:
+        case VK_OEM_6: // ']'
+            cycleSpeed(1); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case VK_OEM_MINUS:
+        case VK_SUBTRACT:
+        case VK_OEM_4: // '['
+            cycleSpeed(-1); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case '1': g_presetIdx = 0; generateMaze(); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case '2': g_presetIdx = 1; generateMaze(); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case '3': g_presetIdx = 2; generateMaze(); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case '4': g_presetIdx = 3; generateMaze(); InvalidateRect(hwnd, nullptr, FALSE); break;
+        case 'Q': DestroyWindow(hwnd); break;
         }
         return 0;
 
-    case WM_LBUTTONDOWN:{
-        int mx=LOWORD(lp), my=HIWORD(lp);
-        auto hit=[&](int i){
-            return mx>=BTN_X&&mx<BTN_X+BTN_W&&my>=BTN_Y[i]&&my<BTN_Y[i]+BTN_H;
-        };
-        if (hit(0)){startBFS();InvalidateRect(hwnd,nullptr,FALSE);}
-        if (hit(1)){startDFS();InvalidateRect(hwnd,nullptr,FALSE);}
-        if (hit(2)){generateMaze();InvalidateRect(hwnd,nullptr,FALSE);}
-        if (hit(3)){DestroyWindow(hwnd);}
+    case WM_LBUTTONDOWN: {
+        int mx = LOWORD(lp);
+        int my = HIWORD(lp);
+        for (const ButtonRect& btn : g_buttons) {
+            if (mx >= btn.rc.left && mx < btn.rc.right && my >= btn.rc.top && my < btn.rc.bottom) {
+                switch (btn.id) {
+                case 1: startSolver(AlgoType::BFS); break;
+                case 2: startSolver(AlgoType::DFS); break;
+                case 3: startSolver(AlgoType::ASTAR); break;
+                case 4: startSolver(AlgoType::DIJKSTRA); break;
+                case 5: generateMaze(); break;
+                case 6: togglePause(); break;
+                case 7: clearSearch(); break;
+                case 8: cycleGridSize(); break;
+                case 9: cycleSpeed(g_speedIdx + 1 >= 6 ? -g_speedIdx : 1); break;
+                case 10: DestroyWindow(hwnd); return 0;
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+        }
+        // Toggle wall if clicked inside maze grid
+        if (mx >= g_mazeX && my >= g_mazeY) {
+            int c = (mx - g_mazeX) / g_cellSize;
+            int r = (my - g_mazeY) / g_cellSize;
+            if (r > 0 && r < g_rows - 1 && c > 0 && c < g_cols - 1) {
+                Pos clicked{r, c};
+                if (clicked != g_start && clicked != g_end) {
+                    clearSearch();
+                    g_grid[r][c].wall = !g_grid[r][c].wall;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
+        }
         return 0;
     }
 
     case WM_DESTROY:
-        PostQuitMessage(0); return 0;
+        stopTimer();
+        PostQuitMessage(0);
+        return 0;
     }
-    return DefWindowProcW(hwnd,msg,wp,lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 // ─── WinMain ─────────────────────────────────────────────────────────────────
-int WINAPI WinMain(HINSTANCE hInst,HINSTANCE,LPSTR,int){
-    BTN_Y[0]=MAZE_Y;
-    BTN_Y[1]=BTN_Y[0]+BTN_H+BTN_GAP;
-    BTN_Y[2]=BTN_Y[1]+BTN_H+BTN_GAP;
-    BTN_Y[3]=BTN_Y[2]+BTN_H+BTN_GAP;
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
+    g_theme.init();
 
-    g_fontBtn=CreateFontW(18,0,0,0,FW_BOLD,0,0,0,
-        DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,FIXED_PITCH|FF_MODERN,L"Courier New");
-    g_fontSm=CreateFontW(14,0,0,0,FW_NORMAL,0,0,0,
-        DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,FIXED_PITCH|FF_MODERN,L"Courier New");
-
-    WNDCLASSEXW wc={};
+    WNDCLASSEXW wc{};
     wc.cbSize        = sizeof(wc);
     wc.lpfnWndProc   = WndProc;
     wc.hInstance     = hInst;
-    wc.hCursor       = LoadCursor(nullptr,IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW+1);
+    wc.hCursor       = LoadCursor(nullptr, IDC_ARROW);
+    wc.hbrBackground = g_theme.bg;
     wc.lpszClassName = L"MazeSolverClass";
-    wc.hIcon         = LoadIcon(nullptr,IDI_APPLICATION);
+    wc.hIcon         = LoadIcon(nullptr, IDI_APPLICATION);
     RegisterClassExW(&wc);
 
-    RECT rc={0,0,WIN_W,WIN_H};
-    AdjustWindowRect(&rc,WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,FALSE);
+    RECT rc{0, 0, g_clientW, g_clientH};
+    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
 
-    HWND hwnd=CreateWindowExW(0,L"MazeSolverClass",L"Maze Solver",
-        WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,
-        CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,
-        nullptr,nullptr,hInst,nullptr);
-    ShowWindow(hwnd,SW_SHOW);
+    HWND hwnd = CreateWindowExW(
+        0,
+        L"MazeSolverClass",
+        L"Maze Solver (C++17 Win32)",
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        rc.right - rc.left,
+        rc.bottom - rc.top,
+        nullptr,
+        nullptr,
+        hInst,
+        nullptr);
+    ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
 
     MSG msg;
-    while(GetMessageW(&msg,nullptr,0,0)){
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    DeleteObject(g_fontBtn);
-    DeleteObject(g_fontSm);
-    return (int)msg.wParam;
+    g_theme.destroy();
+    return static_cast<int>(msg.wParam);
 }
